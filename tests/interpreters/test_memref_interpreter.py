@@ -72,3 +72,43 @@ def test_memref_get_global():
         TypedPtr.new_index([1, 2, 3, 4], index_bitwidth=interpreter.index_bitwidth),
         [2, 2],
     )
+
+
+def test_memref_get_global_shares_buffer():
+    memref_type = MemRefType(i32, (2,))
+    module = ModuleOp([])
+    with ImplicitBuilder(module.body):
+        memref.GlobalOp.get(
+            StringAttr("my_global"),
+            memref_type,
+            DenseIntOrFPElementsAttr.from_list(TensorType(i32, (2,)), [1, 2]),
+            sym_visibility=StringAttr("public"),
+        )
+        with ImplicitBuilder(func.FuncOp("main", ((), ())).body):
+            first_fetch = memref.GetGlobalOp("my_global", memref_type)
+            second_fetch = memref.GetGlobalOp("my_global", memref_type)
+            zero_op = arith.ConstantOp.from_int_and_width(0, index)
+            forty_two_op = arith.ConstantOp.from_int_and_width(42, 32)
+            store_op = memref.StoreOp.get(forty_two_op, first_fetch, (zero_op,))
+            load_op = memref.LoadOp.get(second_fetch, (zero_op,))
+
+    interpreter = Interpreter(module, index_bitwidth=32)
+    interpreter.register_implementations(ArithFunctions())
+    interpreter.register_implementations(MemRefFunctions())
+
+    (first,) = interpreter.run_op(first_fetch, ())
+    (zero,) = interpreter.run_op(zero_op, ())
+    (forty_two,) = interpreter.run_op(forty_two_op, ())
+    interpreter.run_op(store_op, (forty_two, first, zero))
+
+    # A later `memref.get_global` sees the store made through the first one.
+    (second,) = interpreter.run_op(second_fetch, ())
+    assert interpreter.run_op(load_op, (second, zero)) == (IntegerAttr(42, i32),)
+    assert second.data == [42, 2]
+
+    # The global's initial value is left untouched.
+    (global_op, _) = module.body.block.ops
+    assert isinstance(global_op, memref.GlobalOp)
+    assert global_op.initial_value == DenseIntOrFPElementsAttr.from_list(
+        TensorType(i32, (2,)), [1, 2]
+    )

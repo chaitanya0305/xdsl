@@ -71,6 +71,20 @@ class MemRefFunctions(InterpreterFunctions):
     ) -> PythonValues:
         mem = SymbolTable.lookup_symbol(op, op.name_)
         assert isinstance(mem, memref.GlobalOp)
+        # Every `memref.get_global` of the same global returns the same buffer, so
+        # that stores through one of them are visible through all the others.
+        global_buffers: dict[memref.GlobalOp, ShapedArray[Any]] = interpreter.get_data(
+            MemRefFunctions, "memref.global_buffers", dict
+        )
+        if (shaped_array := global_buffers.get(mem)) is None:
+            shaped_array = self._initial_global_buffer(interpreter, mem)
+            global_buffers[mem] = shaped_array
+        return (shaped_array,)
+
+    @staticmethod
+    def _initial_global_buffer(
+        interpreter: Interpreter, mem: memref.GlobalOp
+    ) -> ShapedArray[Any]:
         initial_value = mem.initial_value
         if not isa(initial_value, builtin.DenseIntOrFPElementsAttr):
             raise NotImplementedError(
@@ -82,5 +96,4 @@ class MemRefFunctions(InterpreterFunctions):
         xtype = xtype_for_el_type(
             initial_value.get_element_type(), interpreter.index_bitwidth
         )
-        shaped_array = ShapedArray(TypedPtr[Any].new(data, xtype=xtype), list(shape))
-        return (shaped_array,)
+        return ShapedArray(TypedPtr[Any].new(data, xtype=xtype), list(shape))
