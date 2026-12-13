@@ -159,6 +159,63 @@ memref.store %fv4, %mstr4[%idx4] {"nontemporal" = false} : memref<2xf32, strided
 
 // -----
 
+// The reinterpret_cast offset is relative to the base of the source buffer, and the
+// source pointer already includes the source offset, so only the difference is added.
+%off_src, %off_dyn = "test.op"() : () -> (memref<8xf32, strided<[1], offset: 4>>, index)
+
+// same offset as the source: no arithmetic
+%same_dst = memref.reinterpret_cast %off_src to offset: [4], sizes: [2, 4], strides: [4, 1] : memref<8xf32, strided<[1], offset: 4>> to memref<2x4xf32, strided<[4, 1], offset: 4>>
+
+// back to the base of the buffer: negative difference
+%base_dst = memref.reinterpret_cast %off_src to offset: [0], sizes: [12], strides: [1] : memref<8xf32, strided<[1], offset: 4>> to memref<12xf32>
+
+// larger static offset
+%more_dst = memref.reinterpret_cast %off_src to offset: [6], sizes: [6], strides: [1] : memref<8xf32, strided<[1], offset: 4>> to memref<6xf32, strided<[1], offset: 6>>
+
+// dynamic offset: subtract the source offset
+%dyn_rel_dst = memref.reinterpret_cast %off_src to offset: [%off_dyn], sizes: [4], strides: [1] : memref<8xf32, strided<[1], offset: 4>> to memref<4xf32, strided<[1], offset: ?>>
+
+"test.op"(%same_dst, %base_dst, %more_dst, %dyn_rel_dst) : (memref<2x4xf32, strided<[4, 1], offset: 4>>, memref<12xf32>, memref<6xf32, strided<[1], offset: 6>>, memref<4xf32, strided<[1], offset: ?>>) -> ()
+
+// CHECK:       %off_src, %off_dyn = "test.op"() : () -> (memref<8xf32, strided<[1], offset: 4>>, index)
+// CHECK-NEXT:  %off_src_1 = ptr_xdsl.to_ptr %off_src : memref<8xf32, strided<[1], offset: 4>> -> !ptr_xdsl.ptr
+// CHECK-NEXT:  %same_dst = ptr_xdsl.from_ptr %off_src_1 : !ptr_xdsl.ptr -> memref<2x4xf32, strided<[4, 1], offset: 4>>
+
+// CHECK-NEXT:  %off_src_2 = ptr_xdsl.to_ptr %off_src : memref<8xf32, strided<[1], offset: 4>> -> !ptr_xdsl.ptr
+// CHECK-NEXT:  %c-4 = arith.constant -4 : index
+// CHECK-NEXT:  %bytes_per_element = ptr_xdsl.type_offset f32 : index
+// CHECK-NEXT:  %scaled_pointer_offset = arith.muli %c-4, %bytes_per_element : index
+// CHECK-NEXT:  %offset_pointer = ptr_xdsl.ptradd %off_src_2, %scaled_pointer_offset : (!ptr_xdsl.ptr, index) -> !ptr_xdsl.ptr
+// CHECK-NEXT:  %base_dst = ptr_xdsl.from_ptr %offset_pointer : !ptr_xdsl.ptr -> memref<12xf32>
+
+// CHECK-NEXT:  %off_src_3 = ptr_xdsl.to_ptr %off_src : memref<8xf32, strided<[1], offset: 4>> -> !ptr_xdsl.ptr
+// CHECK-NEXT:  %c2 = arith.constant 2 : index
+// CHECK-NEXT:  %bytes_per_element_1 = ptr_xdsl.type_offset f32 : index
+// CHECK-NEXT:  %scaled_pointer_offset_1 = arith.muli %c2, %bytes_per_element_1 : index
+// CHECK-NEXT:  %offset_pointer_1 = ptr_xdsl.ptradd %off_src_3, %scaled_pointer_offset_1 : (!ptr_xdsl.ptr, index) -> !ptr_xdsl.ptr
+// CHECK-NEXT:  %more_dst = ptr_xdsl.from_ptr %offset_pointer_1 : !ptr_xdsl.ptr -> memref<6xf32, strided<[1], offset: 6>>
+
+// CHECK-NEXT:  %off_src_4 = ptr_xdsl.to_ptr %off_src : memref<8xf32, strided<[1], offset: 4>> -> !ptr_xdsl.ptr
+// CHECK-NEXT:  %c4 = arith.constant 4 : index
+// CHECK-NEXT:  %relative_offset = arith.subi %off_dyn, %c4 : index
+// CHECK-NEXT:  %bytes_per_element_2 = ptr_xdsl.type_offset f32 : index
+// CHECK-NEXT:  %scaled_pointer_offset_2 = arith.muli %relative_offset, %bytes_per_element_2 : index
+// CHECK-NEXT:  %offset_pointer_2 = ptr_xdsl.ptradd %off_src_4, %scaled_pointer_offset_2 : (!ptr_xdsl.ptr, index) -> !ptr_xdsl.ptr
+// CHECK-NEXT:  %dyn_rel_dst = ptr_xdsl.from_ptr %offset_pointer_2 : !ptr_xdsl.ptr -> memref<4xf32, strided<[1], offset: ?>>
+
+// CHECK-NEXT:  "test.op"(%same_dst, %base_dst, %more_dst, %dyn_rel_dst) : (memref<2x4xf32, strided<[4, 1], offset: 4>>, memref<12xf32>, memref<6xf32, strided<[1], offset: 6>>, memref<4xf32, strided<[1], offset: ?>>) -> ()
+
+// -----
+
+// TODO: reinterpret_cast of a memref with a dynamic offset
+%dyn_off_src = "test.op"() : () -> memref<8xf32, strided<[1], offset: ?>>
+%dyn_off_dst = memref.reinterpret_cast %dyn_off_src to offset: [0], sizes: [8], strides: [1] : memref<8xf32, strided<[1], offset: ?>> to memref<8xf32>
+"test.op"(%dyn_off_dst) : (memref<8xf32>) -> ()
+
+// CHECK: Reinterpret cast of memref<8xf32, strided<[1], offset: ?>> with dynamic offset is not yet implemented
+
+// -----
+
 // load from memref with one dynamic dim, strides are all static [8, 1], no memref.dim needed
 %idx_a1, %idx_a2, %arr_dyn1 = "test.op"() : () -> (index, index, memref<?x8xf32>)
 %lv_dyn1 = memref.load %arr_dyn1[%idx_a1, %idx_a2] {"nontemporal" = false} : memref<?x8xf32>

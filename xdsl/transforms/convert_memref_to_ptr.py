@@ -422,23 +422,46 @@ class ConvertReinterpretCastOp(RewritePattern):
     def match_and_rewrite(
         self, op: memref.ReinterpretCastOp, rewriter: PatternRewriter, /
     ):
+        # The offset of reinterpret_cast is relative to the base of the source
+        # buffer, but the source pointer already includes the source offset, so
+        # only the difference between the two offsets is added to the pointer.
+        source_type = op.source.type
+        assert isa(source_type, MemRefType)
+        source_offset = source_type.get_offset()
+        if source_offset is None:
+            raise DiagnosticException(
+                f"Reinterpret cast of {source_type} with dynamic offset is not yet "
+                "implemented"
+            )
+
         pointer = rewriter.insert(ptr.ToPtrOp(op.source)).res
         pointer.name_hint = op.source.name_hint
 
         # reinterpret_cast has exactly one flat element offset
         static_offset = next(iter(op.static_offsets.iter_values()))
 
-        if static_offset != 0:
+        offset_val: SSAValue | None = None
+        if static_offset == builtin.DYNAMIC_INDEX:
             # dynamic offset: passed as operand
-            if static_offset == builtin.DYNAMIC_INDEX:
-                offset_val = op.offsets[0]
-            # static non-zero offset: materialize as constant
-            else:
-                offset_val = rewriter.insert(
-                    arith.ConstantOp(builtin.IntegerAttr(static_offset, _index_type))
+            offset_val = op.offsets[0]
+            if source_offset != 0:
+                source_offset_val = rewriter.insert(
+                    arith.ConstantOp(builtin.IntegerAttr(source_offset, _index_type))
                 ).result
-                offset_val.name_hint = f"c{static_offset}"
+                source_offset_val.name_hint = f"c{source_offset}"
+                offset_val = rewriter.insert(
+                    arith.SubiOp(offset_val, source_offset_val)
+                ).result
+                offset_val.name_hint = "relative_offset"
+        elif static_offset != source_offset:
+            # static offset: materialize the difference as a constant
+            relative_offset = static_offset - source_offset
+            offset_val = rewriter.insert(
+                arith.ConstantOp(builtin.IntegerAttr(relative_offset, _index_type))
+            ).result
+            offset_val.name_hint = f"c{relative_offset}"
 
+        if offset_val is not None:
             # scale element offset to bytes and advance pointer
             element_type = op.result.type.element_type
             byte_offset = build_bytes_offset(offset_val, element_type, rewriter)
