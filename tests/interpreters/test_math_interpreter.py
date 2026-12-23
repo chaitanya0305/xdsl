@@ -72,6 +72,34 @@ def test_log(interpreter: Interpreter, operand_op: test.TestOp, value: float):
 @pytest.mark.parametrize(
     "op_type, value, expected",
     [
+        (ExpOp, 1000.0, inf),
+        (ExpOp, -inf, 0.0),
+        (SqrtOp, -1.0, nan),
+        (SqrtOp, -inf, nan),
+        (LogOp, 0.0, -inf),
+        (LogOp, -0.0, -inf),
+        (LogOp, -1.0, nan),
+        (LogOp, inf, inf),
+    ],
+)
+def test_exp_sqrt_log_ieee_results(
+    interpreter: Interpreter,
+    operand_op: test.TestOp,
+    op_type: type[ExpOp | SqrtOp | LogOp],
+    value: float,
+    expected: float,
+):
+    (ret,) = interpreter.run_op(op_type(operand_op), (FloatAttr(value, f64),))
+
+    if isnan(expected):
+        assert isnan(ret.value.data)
+    else:
+        assert ret == FloatAttr(expected, f64)
+
+
+@pytest.mark.parametrize(
+    "op_type, value, expected",
+    [
         (FloorOp, 2.5, 2.0),
         (FloorOp, -2.5, -3.0),
         (FloorOp, -0.0, -0.0),

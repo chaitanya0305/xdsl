@@ -21,7 +21,7 @@ class MathFunctions(InterpreterFunctions):
     ) -> PythonValues:
         (arg,) = args
         assert isinstance(op.result.type, AnyFloat)
-        return (FloatAttr(exp(arg.value.data), op.result.type),)
+        return (FloatAttr(_exp(arg.value.data), op.result.type),)
 
     @impl(math.SqrtOp)
     def run_sqrt(
@@ -29,17 +29,15 @@ class MathFunctions(InterpreterFunctions):
     ) -> PythonValues:
         (arg,) = args
         assert isinstance(op.result.type, AnyFloat)
-        return (FloatAttr(sqrt(arg.value.data), op.result.type),)
+        return (FloatAttr(_or_nan(sqrt, arg.value.data), op.result.type),)
 
     @impl(math.LogOp)
     def run_log(
         self, interpreter: Interpreter, op: math.LogOp, args: PythonValues
     ) -> PythonValues:
         (arg,) = args
-        from math import log
-
         assert isinstance(op.result.type, AnyFloat)
-        return (FloatAttr(log(arg.value.data), op.result.type),)
+        return (FloatAttr(_log(arg.value.data), op.result.type),)
 
     @impl(math.FloorOp)
     def run_floor(
@@ -152,6 +150,24 @@ def _or_nan(function: Callable[..., float], *operands: float) -> float:
         return function(*operands)
     except ValueError:
         return pymath.nan
+
+
+def _exp(value: float) -> float:
+    """Exponential with libm semantics: overflow gives inf, where Python raises."""
+    try:
+        return exp(value)
+    except OverflowError:
+        return pymath.inf
+
+
+def _log(value: float) -> float:
+    """
+    Natural logarithm with libm semantics: log(±0) is -inf and a negative operand
+    gives NaN, where Python raises.
+    """
+    if value == 0:
+        return -pymath.inf
+    return _or_nan(pymath.log, value)
 
 
 def _round_half_away(value: float) -> int:
