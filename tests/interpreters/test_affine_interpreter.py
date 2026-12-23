@@ -109,3 +109,58 @@ def test_apply():
         ),
         (IntegerAttr(1, i64), IntegerAttr(2, i64)),
     ) == (IntegerAttr(3, i64),)
+
+
+def test_apply_with_symbols():
+    interpreter = Interpreter(ModuleOp([]))
+    interpreter.register_implementations(AffineFunctions())
+
+    assert interpreter.run_op(
+        affine.ApplyOp(
+            (create_ssa_value(index), create_ssa_value(index)),
+            AffineMapAttr(
+                AffineMap.from_callable(
+                    lambda d0, s0: (d0 + s0 * 2,), dim_symbol_split=(1, 1)
+                )
+            ),
+        ),
+        (IntegerAttr(3, i64), IntegerAttr(5, i64)),
+    ) == (IntegerAttr(13, i64),)
+
+
+def test_load_store_with_symbols():
+    interpreter = Interpreter(ModuleOp([]))
+    interpreter.register_implementations(AffineFunctions())
+
+    memref_type = MemRefType(index, (10,))
+    memref_value = create_ssa_value(memref_type)
+    # `%m[%i + 1]` is parsed as `()[s0] -> (s0 + 1)`
+    symbol_map = AffineMapAttr(
+        AffineMap.from_callable(lambda s0: (s0 + 1,), dim_symbol_split=(0, 1))
+    )
+    # `(d0)[s0] -> (d0 + s0)`
+    mixed_map = AffineMapAttr(
+        AffineMap.from_callable(lambda d0, s0: (d0 + s0,), dim_symbol_split=(1, 1))
+    )
+    array = ShapedArray(TypedPtr.new_index([0] * 10, interpreter.index_bitwidth), [10])
+
+    interpreter.run_op(
+        affine.StoreOp(
+            create_ssa_value(index),
+            memref_value,
+            (create_ssa_value(index),),
+            symbol_map,
+        ),
+        (IntegerAttr(42, i64), array, IntegerAttr(3, i64)),
+    )
+    assert array.load((4,)) == 42
+
+    assert interpreter.run_op(
+        affine.LoadOp(
+            memref_value,
+            (create_ssa_value(index), create_ssa_value(index)),
+            mixed_map,
+            index,
+        ),
+        (array, IntegerAttr(1, i64), IntegerAttr(3, i64)),
+    ) == (IntegerAttr(42, i64),)

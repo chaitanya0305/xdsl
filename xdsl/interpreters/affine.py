@@ -11,6 +11,17 @@ from xdsl.interpreter import (
 )
 from xdsl.interpreters.builtin import scalar_attr
 from xdsl.interpreters.shaped_array import ShapedArray
+from xdsl.ir.affine import AffineMap
+
+
+def _eval_map(affine_map: AffineMap, operands: tuple[Any, ...]) -> tuple[int, ...]:
+    """
+    Evaluate `affine_map` on its operands, the first `num_dims` of which are its
+    dimensions and the rest its symbols.
+    """
+    values = tuple(operand.value.data for operand in operands)
+    num_dims = affine_map.num_dims
+    return affine_map.eval(values[:num_dims], values[num_dims:])
 
 
 @register_impls
@@ -25,9 +36,7 @@ class AffineFunctions(InterpreterFunctions):
 
         assert affine_map is not None
         memref = cast(ShapedArray[Any], memref)
-        indices = affine_map.data.eval([d.value.data for d in affine_dims], [])
-
-        indices = tuple(indices)
+        indices = _eval_map(affine_map.data, tuple(affine_dims))
         memref.store(indices, value.value.data)
 
         return ()
@@ -42,8 +51,7 @@ class AffineFunctions(InterpreterFunctions):
 
         assert affine_map is not None
         memref = cast(ShapedArray[Any], memref)
-        indices = affine_map.data.eval([d.value.data for d in affine_dims], [])
-        indices = tuple(indices)
+        indices = _eval_map(affine_map.data, tuple(affine_dims))
         value = memref.load(indices)
 
         return (scalar_attr(value, op.results[0].type, interpreter.index_bitwidth),)
@@ -82,7 +90,7 @@ class AffineFunctions(InterpreterFunctions):
     def run_apply(
         self, interpreter: Interpreter, op: affine.ApplyOp, args: tuple[Any, ...]
     ):
-        values = op.map.data.eval(tuple(arg.value.data for arg in args), ())
+        values = _eval_map(op.map.data, args)
         return tuple(
             scalar_attr(value, result.type, interpreter.index_bitwidth)
             for value, result in zip(values, op.results, strict=True)
