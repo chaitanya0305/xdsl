@@ -326,6 +326,16 @@ def test_affine_expr_affine_expr_binary_simplification():
     assert AffineExpr.binary(AffineBinaryOpKind.CeilDiv, five, two) == three
 
 
+def test_affine_expr_int_minus_expr():
+    d0 = AffineExpr.dimension(0)
+    s0 = AffineExpr.symbol(0)
+
+    assert 3 - d0 == AffineExpr.constant(3) - d0
+    assert (3 - d0).eval([1], []) == 2
+    assert (3 - (d0 + s0)).eval([1], [5]) == -3
+    assert AffineMap.from_callable(lambda i: (7 - i,)).eval([2], []) == (5,)
+
+
 def test_affine_expr_used_dims():
     assert AffineExpr.dimension(1).used_dims() == {1}
     assert (AffineExpr.dimension(2) + AffineExpr.dimension(3)).used_dims() == {2, 3}

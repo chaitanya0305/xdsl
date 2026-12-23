@@ -262,7 +262,8 @@ class AffineExpr(ABC):
         return self + (-1 * other)
 
     def __rsub__(self, other: AffineExpr | int) -> AffineExpr:
-        return self.__sub__(other)
+        # `other - self`, e.g. `3 - d0`.
+        return -self + other
 
     def _simplify_mul(self, other: AffineExpr) -> AffineExpr | None:
         """Simplify multiplication. Constant is assumed to be on RHS."""
